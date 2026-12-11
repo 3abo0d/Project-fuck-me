@@ -1,0 +1,40 @@
+--- a/FluidGlassEntry.java
++++ b/FluidGlassEntry.java
+@@ -705,18 +705,26 @@
+                 p.setColor(0x38FFFFFF);
+                 canvas.drawLine(bx0, yc, bx1, yc, p);
+                 if (bx > bx0) {
+-                    // comet glow: soft white haze that is brightest at the start of the bar
+-                    float gr = Math.min(0.32f * W, Math.max(0.10f * W, (bx - bx0) * 1.1f + 0.07f * W));
+-                    float gcx = bx0 + 0.02f * W;
+-                    canvas.save();
+-                    canvas.clipRect(bx0 - 0.05f * W, yc - 0.10f * W, bx + 0.03f * W, yc + 0.10f * W);
+-                    canvas.scale(1f, 0.42f, gcx, yc);
++                    // comet glow: a cone whose tip is the playing position; it widens and fades
++                    // gradually towards the tail (like the reference), built from soft nested cones.
++                    float tail = 0.17f * W, hh = 0.026f * W;
++                    float tx0 = bx - tail;
++                    float[] sc = { 1.00f, 0.74f, 0.52f, 0.34f, 0.19f };
++                    int[] al = { 0x16, 0x1E, 0x28, 0x34, 0x44 };
+                     p.setStyle(android.graphics.Paint.Style.FILL);
+-                    p.setShader(new android.graphics.RadialGradient(gcx, yc, gr,
+-                        new int[] { 0xF0FFFFFF, 0x90FFFFFF, 0x00FFFFFF }, new float[] { 0f, 0.45f, 1f },
+-                        android.graphics.Shader.TileMode.CLAMP));
+-                    canvas.drawCircle(gcx, yc, gr, p);
+-                    canvas.restore();
++                    for (int i = 0; i < sc.length; i++) {
++                        float h2 = hh * sc[i];
++                        android.graphics.Path cone = new android.graphics.Path();
++                        cone.moveTo(tx0, yc - h2);
++                        cone.quadTo(bx - tail * 0.35f, yc - h2 * 0.35f, bx, yc);
++                        cone.quadTo(bx - tail * 0.35f, yc + h2 * 0.35f, tx0, yc + h2);
++                        cone.close();
++                        p.setShader(new android.graphics.LinearGradient(tx0, 0, bx, 0,
++                            new int[] { 0x00FFFFFF, (al[i] << 24) | 0xFFFFFF, ((al[i] * 3) << 24) | 0xFFFFFF },
++                            new float[] { 0f, 0.55f, 1f }, android.graphics.Shader.TileMode.CLAMP));
++                        canvas.drawPath(cone, p);
++                    }
++                    p.setShader(null);
+                     // played part: solid white, round ends
+                     p.setShader(null);
+                     p.setStyle(android.graphics.Paint.Style.STROKE);
