@@ -1,0 +1,58 @@
+--- a/FluidGlassEntry.java
++++ b/FluidGlassEntry.java
+@@ -601,35 +601,40 @@
+                 float ts = 0.04f * W;
+                 tp.setTextSize(ts);
+                 String l = fmt(pos), rr = fmt(dur);
+-                float lw = tp.measureText(l), rw = tp.measureText(rr), gap = 0.02f * W;
++                float lw = tp.measureText(l), rw = tp.measureText(rr), gap = 0.034f * W;
+                 float bx0 = left + lw + gap, bx1 = right - rw - gap;
+                 if (bx1 - bx0 < 0.1f * W) return;
+                 canvas.drawText(l, left, yc + ts * 0.35f, tp);
+                 canvas.drawText(rr, right - rw, yc + ts * 0.35f, tp);
+-                float th = 0.0095f * W;
++                float th = 0.0100f * W;
+                 float frac = dur > 0 ? Math.max(0f, Math.min(1f, (float) pos / dur)) : 0f;
+                 float bx = bx0 + (bx1 - bx0) * frac;
+                 p.setStyle(android.graphics.Paint.Style.STROKE);
+                 p.setShader(null);
++                p.setStrokeCap(android.graphics.Paint.Cap.ROUND);
+                 p.setStrokeWidth(th);
+-                p.setColor(0x40FFFFFF);
++                // faint unplayed track
++                p.setColor(0x38FFFFFF);
+                 canvas.drawLine(bx0, yc, bx1, yc, p);
+                 if (bx > bx0) {
+-                    int[] ga = { 0x1C, 0x33, 0x55 };
+-                    for (int i = 0; i < 3; i++) {
+-                        p.setStrokeWidth(th + (3 - i) * 0.011f * W);
+-                        p.setColor((ga[i] << 24) | 0xFFFFFF);
+-                        canvas.drawLine(bx0, yc, bx, yc, p);
+-                    }
++                    // comet glow: soft white haze that is brightest at the start of the bar
++                    float gr = Math.min(0.20f * W, Math.max(0.07f * W, (bx - bx0) * 0.9f + 0.05f * W));
++                    float gcx = bx0 + 0.02f * W;
++                    canvas.save();
++                    canvas.clipRect(bx0 - 0.04f * W, yc - 0.06f * W, bx + 0.02f * W, yc + 0.06f * W);
++                    canvas.scale(1f, 0.30f, gcx, yc);
++                    p.setStyle(android.graphics.Paint.Style.FILL);
++                    p.setShader(new android.graphics.RadialGradient(gcx, yc, gr,
++                        new int[] { 0xA8FFFFFF, 0x50FFFFFF, 0x00FFFFFF }, new float[] { 0f, 0.4f, 1f },
++                        android.graphics.Shader.TileMode.CLAMP));
++                    canvas.drawCircle(gcx, yc, gr, p);
++                    canvas.restore();
++                    // played part: solid white, round ends
++                    p.setShader(null);
++                    p.setStyle(android.graphics.Paint.Style.STROKE);
+                     p.setStrokeWidth(th);
+                     p.setColor(0xFFFFFFFF);
+                     canvas.drawLine(bx0, yc, bx, yc, p);
+-                    float rad = 0.03f * W;
+-                    p.setStyle(android.graphics.Paint.Style.FILL);
+-                    p.setShader(new android.graphics.RadialGradient(bx, yc, rad,
+-                        new int[] { 0xB0FFFFFF, 0x00FFFFFF }, null, android.graphics.Shader.TileMode.CLAMP));
+-                    canvas.drawCircle(bx, yc, rad, p);
+-                    p.setShader(null);
+                 }
+             } catch (Throwable ignored) { }
+         }

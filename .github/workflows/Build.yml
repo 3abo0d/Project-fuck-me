@@ -6,6 +6,7 @@ on:
     paths:
       - 'Native-FluidGlass-LSPosed-Source.zip'
       - 'slider.patch'
+      - 'bar.patch'
       - '.github/workflows/**'
 
 jobs:
@@ -28,9 +29,11 @@ jobs:
           test -f source/app/src/main/java/com/liquidglass/nativecc/FluidGlassEntry.java
           test -f source/app/src/main/assets/xposed_init
 
-      - name: Apply slider capsule patch
+      - name: Apply patches (sliders, then playback bar)
         run: |
-          patch -p0 source/app/src/main/java/com/liquidglass/nativecc/FluidGlassEntry.java < slider.patch
+          F=source/app/src/main/java/com/liquidglass/nativecc/FluidGlassEntry.java
+          patch -p0 $F < slider.patch
+          patch -p0 $F < bar.patch
 
       - name: Install Java 17
         uses: actions/setup-java@v4
