@@ -1,0 +1,147 @@
+--- a/FluidGlassEntry.java
++++ b/FluidGlassEntry.java
+@@ -464,17 +464,29 @@
+         }
+         @Override public void draw(android.graphics.Canvas canvas) {
+             android.graphics.Rect b = getBounds();
+-            float W = b.width(), H = b.height();
+-            if (W <= 0 || H <= 0) return;
+-            float sw = android.content.res.Resources.getSystem().getDisplayMetrics().widthPixels;
+-            float r = Math.min(Math.min(W, H) / 2f, CORNER_FRACTION * sw);
+-            float stroke = Math.max(2f, Math.min(W, H) * 0.013f);
+-            rf.set(b.left + stroke / 2f, b.top + stroke / 2f, b.right - stroke / 2f, b.bottom - stroke / 2f);
+-            paint.setStrokeWidth(stroke);
+-            paint.setShader(new android.graphics.LinearGradient(b.left, b.top, b.right, b.bottom,
+-                new int[] { 0xA0FFFFFF, 0x38FFFFFF, 0x80FFFFFF }, null, android.graphics.Shader.TileMode.CLAMP));
+-            paint.setAlpha(a);
+-            canvas.drawRoundRect(rf, r, r, paint);
++            if (b.width() <= 0 || b.height() <= 0) return;
++            java.util.List<android.graphics.RectF> caps = new java.util.ArrayList<>();
++            try {
++                Callback cb = getCallback();
++                if (cb instanceof android.view.View) {
++                    // rects are in the host's coordinates; sliders inside a container are offset
++                    collectSliderCapsules((android.view.View) cb, 0f, 0f, 0, caps);
++                }
++            } catch (Throwable ignored) { }
++            if (caps.isEmpty()) {
++                caps.add(new android.graphics.RectF(b));
++            }
++            for (android.graphics.RectF c : caps) {
++                float W = c.width(), H = c.height();
++                float r = Math.min(W, H) / 2f;           // always a true capsule
++                float stroke = Math.max(2f, Math.min(W, H) * 0.013f);
++                rf.set(c.left + stroke / 2f, c.top + stroke / 2f, c.right - stroke / 2f, c.bottom - stroke / 2f);
++                paint.setStrokeWidth(stroke);
++                paint.setShader(new android.graphics.LinearGradient(c.left, c.top, c.right, c.bottom,
++                    new int[] { 0xA0FFFFFF, 0x38FFFFFF, 0x80FFFFFF }, null, android.graphics.Shader.TileMode.CLAMP));
++                paint.setAlpha(a);
++                canvas.drawRoundRect(rf, Math.max(0f, r - stroke / 2f), Math.max(0f, r - stroke / 2f), paint);
++            }
+         }
+         @Override public void setAlpha(int alpha) { a = alpha; invalidateSelf(); }
+         @Override public void setColorFilter(android.graphics.ColorFilter cf) { paint.setColorFilter(cf); invalidateSelf(); }
+@@ -630,39 +642,76 @@
+     /** Gap kept between the slider track and its frame so the capsule ends are never cut off. */
+     private static final int SLIDER_INSET_PX = 3;
+ 
+-    private static XC_MethodHook sliderTrackHook(final boolean inEnsureSize) {
++    /**
++     * The slider track rect (view coordinates), clamped inside the view's own frame, or null.
++     * Used by BOTH the track/fill clip and the glass rim, so they are always the same capsule.
++     */
++    static android.graphics.RectF sliderCapsule(android.view.View sb) {
++        try {
++            if (!sb.getClass().getName().contains("OplusQsVerticalSeekBar")) return null;
++            int vw = sb.getWidth(), vh = sb.getHeight();
++            if (vw <= 0 || vh <= 0) return null;
++            Object ro = XposedHelpers.getObjectField(sb, "mBackgroundRect");
++            if (!(ro instanceof android.graphics.Rect)) return null;
++            android.graphics.Rect br = (android.graphics.Rect) ro;
++            float l = Math.max(br.left, SLIDER_INSET_PX);
++            float t = Math.max(br.top, SLIDER_INSET_PX);
++            float r = Math.min(br.right, vw - SLIDER_INSET_PX);
++            float b = Math.min(br.bottom, vh - SLIDER_INSET_PX);
++            if (r - l <= 2 || b - t <= 2) return null;
++            return new android.graphics.RectF(l, t, r, b);
++        } catch (Throwable t) { return null; }
++    }
++
++    /** Collects capsule rects of every slider inside host (host itself, or its descendants). */
++    static void collectSliderCapsules(android.view.View host, float ox, float oy, int depth,
++                                      java.util.List<android.graphics.RectF> out) {
++        android.graphics.RectF rf = sliderCapsule(host);
++        if (rf != null) {
++            rf.offset(ox, oy);
++            out.add(rf);
++            return;
++        }
++        if (depth > 3 || !(host instanceof android.view.ViewGroup)) return;
++        android.view.ViewGroup g = (android.view.ViewGroup) host;
++        for (int i = 0; i < g.getChildCount(); i++) {
++            android.view.View c = g.getChildAt(i);
++            collectSliderCapsules(c, ox + c.getLeft() + c.getTranslationX(),
++                oy + c.getTop() + c.getTranslationY(), depth + 1, out);
++        }
++    }
++
++    private static XC_MethodHook sliderTrackHook(final boolean unused) {
+         return new XC_MethodHook() {
+             @Override protected void beforeHookedMethod(MethodHookParam p) {
+                 try {
+-                    if (inEnsureSize) return;
+-                    Object sb = p.thisObject;
+-                    if (!sb.getClass().getName().contains("OplusQsVerticalSeekBar")) return;
+-                    android.view.View v = (android.view.View) sb;
+-                    int vw = v.getWidth(), vh = v.getHeight();
+-                    if (vw <= 0 || vh <= 0) return;
+-                    Object ro = XposedHelpers.getObjectField(sb, "mBackgroundRect");
+-                    if (!(ro instanceof android.graphics.Rect)) return;
++                    android.view.View v = (android.view.View) p.thisObject;
++                    android.graphics.RectF cap = sliderCapsule(v);
++                    if (cap == null) return;
++                    Object ro = XposedHelpers.getObjectField(v, "mBackgroundRect");
+                     android.graphics.Rect br = (android.graphics.Rect) ro;
+-                    int l0 = br.left, t0 = br.top, r0 = br.right, b0 = br.bottom;
+-                    // keep the whole capsule inside the view's own frame
+-                    br.left = Math.max(br.left, SLIDER_INSET_PX);
+-                    br.top = Math.max(br.top, SLIDER_INSET_PX);
+-                    br.right = Math.min(br.right, vw - SLIDER_INSET_PX);
+-                    br.bottom = Math.min(br.bottom, vh - SLIDER_INSET_PX);
+-                    if (br.width() <= 0 || br.height() <= 0) {
+-                        br.set(l0, t0, r0, b0);
+-                        return;
+-                    }
+-                    float r = Math.min(br.width(), br.height()) / 2f;
+-                    float cur = XposedHelpers.getFloatField(sb, "mBackgroundRadius");
+-                    if (Math.abs(cur - r) > 0.5f) XposedHelpers.setFloatField(sb, "mBackgroundRadius", r);
+-                    if (l0 != br.left || t0 != br.top || r0 != br.right || b0 != br.bottom || Math.abs(cur - r) > 0.5f) {
+-                        logOnce("SLIDER track rect " + l0 + "," + t0 + "," + r0 + "," + b0
+-                            + " -> " + br.left + "," + br.top + "," + br.right + "," + br.bottom
+-                            + " view " + vw + "x" + vh + " radius " + cur + " -> " + r);
+-                    }
++                    br.set(Math.round(cap.left), Math.round(cap.top), Math.round(cap.right), Math.round(cap.bottom));
++                    float r = Math.min(cap.width(), cap.height()) / 2f;
++                    float cur = XposedHelpers.getFloatField(v, "mBackgroundRadius");
++                    if (Math.abs(cur - r) > 0.5f) XposedHelpers.setFloatField(v, "mBackgroundRadius", r);
++                    // Clip everything the seekbar draws (track AND fill) to the capsule, so the
++                    // fill follows the pill instead of showing square corners / a flat ledge.
++                    android.graphics.Canvas c = (android.graphics.Canvas) p.args[0];
++                    android.graphics.Path path = new android.graphics.Path();
++                    path.addRoundRect(cap, r, r, android.graphics.Path.Direction.CW);
++                    c.save();
++                    c.clipPath(path);
++                    p.setObjectExtra("clipSaved", Boolean.TRUE);
++                    logOnce("SLIDER capsule " + cap + " r=" + r + " view " + v.getWidth() + "x" + v.getHeight());
+                 } catch (Throwable t) { logOnce("SLIDER error " + t); }
+             }
++            @Override protected void afterHookedMethod(MethodHookParam p) {
++                try {
++                    if (Boolean.TRUE.equals(p.getObjectExtra("clipSaved"))) {
++                        ((android.graphics.Canvas) p.args[0]).restore();
++                    }
++                } catch (Throwable t) { logOnce("SLIDER restore error " + t); }
++            }
+         };
+     }
+ 
