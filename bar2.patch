@@ -188,7 +188,7 @@
 +                    canvas.scale(1f, 0.42f, gcx, yc);
                      p.setStyle(android.graphics.Paint.Style.FILL);
                      p.setShader(new android.graphics.RadialGradient(gcx, yc, gr,
--                        new int[] { 0xA8FFFFFF, 0x50FFFFFF, 0x00FFFFFF }, new float[] { 0f, 0.45f, 1f },
+-                        new int[] { 0xA8FFFFFF, 0x50FFFFFF, 0x00FFFFFF }, new float[] { 0f, 0.4f, 1f },
 +                        new int[] { 0xF0FFFFFF, 0x90FFFFFF, 0x00FFFFFF }, new float[] { 0f, 0.45f, 1f },
                          android.graphics.Shader.TileMode.CLAMP));
                      canvas.drawCircle(gcx, yc, gr, p);
