@@ -1,0 +1,195 @@
+--- a/FluidGlassEntry.java
++++ b/FluidGlassEntry.java
+@@ -505,7 +505,7 @@
+     }
+ 
+     /** Own playback bar, drawn in the media card's ViewOverlay. */
+-    static final class PlaybackBar extends android.graphics.drawable.Drawable implements Runnable {
++    static final class PlaybackBar extends android.graphics.drawable.Drawable implements Runnable, android.view.View.OnTouchListener {
+         private static final java.util.Map<android.view.View, PlaybackBar> BARS = new java.util.WeakHashMap<>();
+         private final android.view.View panel;
+         private android.media.session.MediaController mc;
+@@ -513,7 +513,10 @@
+         private final android.graphics.Paint tp = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+         private final android.os.Handler h = new android.os.Handler(android.os.Looper.getMainLooper());
+         private long dur, pos;
+-        private boolean show, ticking;
++        private boolean show, ticking, dragging;
++        private float gx0, gx1, gy, dragFrac = -1f;
++        private final java.util.ArrayList<android.widget.TextView> moved = new java.util.ArrayList<>();
++        private final java.util.ArrayList<Integer> movedPad = new java.util.ArrayList<>();
+ 
+         private PlaybackBar(android.view.View panel) {
+             this.panel = panel;
+@@ -527,6 +530,7 @@
+                 b = new PlaybackBar(panel);
+                 BARS.put(panel, b);
+                 panel.getOverlay().add(b);
++                panel.setOnTouchListener(b);
+                 log("PLAYBAR attached to " + panel.getClass().getSimpleName());
+             }
+             b.mc = c;
+@@ -560,10 +564,106 @@
+                     }
+                 }
+             } catch (Throwable ignored) { }
++            try { layoutTexts(); } catch (Throwable t) { logOnce("PLAYBAR texts error " + t); }
+             setBounds(0, 0, panel.getWidth(), panel.getHeight());
+             invalidateSelf();
+         }
+ 
++        private static void collectTv(android.view.View v, java.util.List<android.widget.TextView> out) {
++            if (v instanceof android.widget.TextView) out.add((android.widget.TextView) v);
++            if (v instanceof android.view.ViewGroup) {
++                android.view.ViewGroup g = (android.view.ViewGroup) v;
++                for (int i = 0; i < g.getChildCount(); i++) collectTv(g.getChildAt(i), out);
++            }
++        }
++
++        /** Moves title + artist up beside the album art (visual translation only, no re-layout). */
++        private void layoutTexts() {
++            float W = panel.getWidth();
++            Object art = fieldOf(panel, "coverImg");
++            if (W <= 0 || !(art instanceof android.view.View) || ((android.view.View) art).getWidth() <= 0 || mc == null) return;
++            android.media.MediaMetadata md = mc.getMetadata();
++            if (md == null) return;
++            CharSequence tt = md.getText(android.media.MediaMetadata.METADATA_KEY_TITLE);
++            CharSequence at = md.getText(android.media.MediaMetadata.METADATA_KEY_ARTIST);
++            String t = tt == null ? null : tt.toString(), a = at == null ? null : at.toString();
++            float[] ar = rel((android.view.View) art, panel);
++            float ah = ar[3] - ar[1];
++            java.util.ArrayList<android.widget.TextView> tvs = new java.util.ArrayList<>();
++            collectTv(panel, tvs);
++            // undo for views whose text no longer matches
++            for (int i = moved.size() - 1; i >= 0; i--) {
++                android.widget.TextView m = moved.get(i);
++                String ms = m.getText() == null ? "" : m.getText().toString();
++                if (!(ms.equals(t) || ms.equals(a))) {
++                    m.setTranslationX(0f); m.setTranslationY(0f);
++                    m.setPadding(m.getPaddingLeft(), m.getPaddingTop(), movedPad.get(i), m.getPaddingBottom());
++                    moved.remove(i); movedPad.remove(i);
++                }
++            }
++            for (android.widget.TextView tv : tvs) {
++                if (tv.getText() == null || tv.getText().length() == 0 || tv.getWidth() <= 0) continue;
++                String s = tv.getText().toString();
++                boolean isTitle = s.equals(t), isArtist = !isTitle && s.equals(a);
++                if (!isTitle && !isArtist) continue;
++                int idx = moved.indexOf(tv);
++                if (idx < 0) { moved.add(tv); movedPad.add(tv.getPaddingRight()); idx = moved.size() - 1; }
++                float[] r = rel(tv, panel);
++                float cy = (r[1] + r[3]) / 2f;
++                float target = ar[1] + (isTitle ? 0.30f : 0.72f) * ah;
++                float dx = ar[2] + 0.04f * W - r[0];
++                tv.setTranslationX(dx);
++                tv.setTranslationY(target - cy);
++                int need = movedPad.get(idx) + Math.round(Math.max(0f, dx));
++                if (tv.getPaddingRight() != need) tv.setPadding(tv.getPaddingLeft(), tv.getPaddingTop(), need, tv.getPaddingBottom());
++            }
++        }
++
++        /** Bar geometry (panel coordinates): below the album art row, times at the card padding. */
++        private boolean geom() {
++            float W = panel.getWidth();
++            if (W <= 0) return false;
++            float left = 0.05f * W, yc = 0.58f * panel.getHeight();
++            Object art = fieldOf(panel, "coverImg");
++            if (art instanceof android.view.View && ((android.view.View) art).getWidth() > 0) {
++                float[] r = rel((android.view.View) art, panel);
++                left = r[0];
++                yc = r[3] + 0.07f * W;
++            }
++            float right = W - left;
++            float ts = 0.04f * W;
++            tp.setTextSize(ts);
++            long shown = dragFrac >= 0f ? (long) (dragFrac * dur) : pos;
++            float lw = tp.measureText(fmt(shown)), rw = tp.measureText(fmt(dur)), gap = 0.034f * W;
++            gx0 = left + lw + gap; gx1 = right - rw - gap; gy = yc;
++            return gx1 - gx0 >= 0.1f * W;
++        }
++
++        @Override public boolean onTouch(android.view.View v, android.view.MotionEvent e) {
++            try {
++                if (!show || !geom()) return false;
++                float W = panel.getWidth(), x = e.getX(), y = e.getY();
++                int act = e.getActionMasked();
++                if (act == android.view.MotionEvent.ACTION_DOWN) {
++                    float hy = 0.05f * W, hx = 0.03f * W;
++                    if (y < gy - hy || y > gy + hy || x < gx0 - hx || x > gx1 + hx) return false;
++                    dragging = true;
++                    if (panel.getParent() != null) panel.getParent().requestDisallowInterceptTouchEvent(true);
++                }
++                if (!dragging) return false;
++                dragFrac = Math.max(0f, Math.min(1f, (x - gx0) / (gx1 - gx0)));
++                if (act == android.view.MotionEvent.ACTION_UP) {
++                    long to = (long) (dragFrac * dur);
++                    if (mc != null) mc.getTransportControls().seekTo(to);
++                    pos = to; dragging = false; dragFrac = -1f;
++                } else if (act == android.view.MotionEvent.ACTION_CANCEL) {
++                    dragging = false; dragFrac = -1f;
++                }
++                invalidateSelf();
++                return true;
++            } catch (Throwable t) { logOnce("PLAYBAR touch error " + t); return false; }
++        }
++
+         private static String fmt(long ms) {
+             long s = ms / 1000, m = s / 60, hr = m / 60;
+             return hr > 0 ? String.format(java.util.Locale.US, "%d:%02d:%02d", hr, m % 60, s % 60)
+@@ -585,29 +685,17 @@
+             if (!show) return;
+             try {
+                 float W = panel.getWidth();
+-                if (W <= 0) return;
+-                float left = 0.24f * W, yc = 0.34f * panel.getHeight();
+-                Object art = fieldOf(panel, "coverImg"), btn = fieldOf(panel, "mediaOutputBtn");
+-                if (art instanceof android.view.View && ((android.view.View) art).getWidth() > 0) {
+-                    float[] r = rel((android.view.View) art, panel);
+-                    left = r[2] + 0.045f * W;
+-                    yc = r[3] - 0.22f * (r[3] - r[1]);
+-                }
+-                if (btn instanceof android.view.View && ((android.view.View) btn).getHeight() > 0) {
+-                    float[] r = rel((android.view.View) btn, panel);
+-                    yc = Math.max(yc, r[3] + 0.026f * W);
+-                }
+-                float right = W - 0.045f * W;
++                if (W <= 0 || !geom()) return;
+                 float ts = 0.04f * W;
+                 tp.setTextSize(ts);
+-                String l = fmt(pos), rr = fmt(dur);
+-                float lw = tp.measureText(l), rw = tp.measureText(rr), gap = 0.034f * W;
+-                float bx0 = left + lw + gap, bx1 = right - rw - gap;
+-                if (bx1 - bx0 < 0.1f * W) return;
+-                canvas.drawText(l, left, yc + ts * 0.35f, tp);
+-                canvas.drawText(rr, right - rw, yc + ts * 0.35f, tp);
++                long shown = dragFrac >= 0f ? (long) (dragFrac * dur) : pos;
++                String l = fmt(shown), rr = fmt(dur);
++                float yc = gy, bx0 = gx0, bx1 = gx1;
++                float rw = tp.measureText(rr);
++                canvas.drawText(l, bx0 - 0.034f * W - tp.measureText(l), yc + ts * 0.35f, tp);
++                canvas.drawText(rr, bx1 + 0.034f * W, yc + ts * 0.35f, tp);
+                 float th = 0.0100f * W;
+-                float frac = dur > 0 ? Math.max(0f, Math.min(1f, (float) pos / dur)) : 0f;
++                float frac = dragFrac >= 0f ? dragFrac : (dur > 0 ? Math.max(0f, Math.min(1f, (float) pos / dur)) : 0f);
+                 float bx = bx0 + (bx1 - bx0) * frac;
+                 p.setStyle(android.graphics.Paint.Style.STROKE);
+                 p.setShader(null);
+@@ -618,14 +706,14 @@
+                 canvas.drawLine(bx0, yc, bx1, yc, p);
+                 if (bx > bx0) {
+                     // comet glow: soft white haze that is brightest at the start of the bar
+-                    float gr = Math.min(0.20f * W, Math.max(0.07f * W, (bx - bx0) * 0.9f + 0.05f * W));
++                    float gr = Math.min(0.32f * W, Math.max(0.10f * W, (bx - bx0) * 1.1f + 0.07f * W));
+                     float gcx = bx0 + 0.02f * W;
+                     canvas.save();
+-                    canvas.clipRect(bx0 - 0.04f * W, yc - 0.06f * W, bx + 0.02f * W, yc + 0.06f * W);
+-                    canvas.scale(1f, 0.30f, gcx, yc);
++                    canvas.clipRect(bx0 - 0.05f * W, yc - 0.10f * W, bx + 0.03f * W, yc + 0.10f * W);
++                    canvas.scale(1f, 0.42f, gcx, yc);
+                     p.setStyle(android.graphics.Paint.Style.FILL);
+                     p.setShader(new android.graphics.RadialGradient(gcx, yc, gr,
+-                        new int[] { 0xA8FFFFFF, 0x50FFFFFF, 0x00FFFFFF }, new float[] { 0f, 0.45f, 1f },
++                        new int[] { 0xF0FFFFFF, 0x90FFFFFF, 0x00FFFFFF }, new float[] { 0f, 0.45f, 1f },
+                         android.graphics.Shader.TileMode.CLAMP));
+                     canvas.drawCircle(gcx, yc, gr, p);
+                     canvas.restore();

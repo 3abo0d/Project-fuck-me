@@ -6,7 +6,7 @@ on:
     paths:
       - 'Native-FluidGlass-LSPosed-Source.zip'
       - 'slider.patch'
-      - 'bar.patch'
+      - 'bar*.patch'
       - '.github/workflows/**'
 
 jobs:
@@ -29,11 +29,12 @@ jobs:
           test -f source/app/src/main/java/com/liquidglass/nativecc/FluidGlassEntry.java
           test -f source/app/src/main/assets/xposed_init
 
-      - name: Apply patches (sliders, then playback bar)
+      - name: Apply patches in order (sliders, then playback bar)
         run: |
           F=source/app/src/main/java/com/liquidglass/nativecc/FluidGlassEntry.java
-          patch -p0 $F < slider.patch
-          patch -p0 $F < bar.patch
+          for P in slider.patch bar.patch bar2.patch bar3.patch bar4.patch bar5.patch; do
+            if [ -f "$P" ]; then echo "applying $P"; patch -p0 $F < "$P"; fi
+          done
 
       - name: Install Java 17
         uses: actions/setup-java@v4
